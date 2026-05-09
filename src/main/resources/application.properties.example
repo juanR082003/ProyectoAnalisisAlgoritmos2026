@@ -1,0 +1,22 @@
+spring.application.name=proyecto-analisis-algoritmos
+spring.main.web-application-type=none
+spring.main.banner-mode=off
+logging.level.root=WARN
+logging.level.com.analisis=INFO
+
+# ─────────────────────────────────────────────────────────────────────────────
+# API KEY de Twelve Data (OBLIGATORIO)
+# Obtén tu clave gratuita en 1 minuto:
+#   1. Ve a: https://twelvedata.com/pricing  → plan "Free"
+#   2. Regístrate con tu email
+#   3. Ve a: https://twelvedata.com/account/api-keys  → copia la clave
+#
+# Límites del plan free: 800 req/día · 8 req/minuto
+# Con 22 activos el ETL usa solo 22 de los 800 créditos diarios.
+#
+# INSTRUCCIONES:
+#   1. Copia este archivo: cp application.properties.example application.properties
+#   2. Reemplaza YOUR_FREE_API_KEY_HERE con tu clave real
+#   3. NO subas application.properties a GitHub (está en .gitignore)
+# ─────────────────────────────────────────────────────────────────────────────
+twelvedata.api.key=YOUR_FREE_API_KEY_HERE
