@@ -23,11 +23,18 @@ public class AnalysisService {
     private final SlidingWindowAnalyzer slidingWindow;
     private final VolatilityAnalyzer    volatilityAnalyzer;
 
+    // Cache accesible por el controlador REST (R4)
+    private List<PatternResult>    patronesCache    = new ArrayList<>();
+    private List<VolatilityResult> volatilidadCache = new ArrayList<>();
+
     public AnalysisService(SlidingWindowAnalyzer slidingWindow,
                             VolatilityAnalyzer volatilityAnalyzer) {
         this.slidingWindow      = slidingWindow;
         this.volatilityAnalyzer = volatilityAnalyzer;
     }
+
+    public List<PatternResult>    getPatrones()    { return patronesCache; }
+    public List<VolatilityResult> getVolatilidad() { return volatilidadCache; }
 
     /**
      * Ejecuta el análisis completo de R3 sobre el dataset.
@@ -55,6 +62,9 @@ public class AnalysisService {
 
         // Ordenar por volatilidad anualizada (menor = más conservador)
         Collections.sort(volatilidad);
+
+        this.patronesCache    = patrones;
+        this.volatilidadCache = volatilidad;
 
         guardarPatrones(patrones);
         guardarVolatilidad(volatilidad);

@@ -1,0 +1,73 @@
+/* ── Layout general ──────────────────────────────────────────────────────── */
+body { background: #f8f9fa; font-family: 'Segoe UI', sans-serif; }
+
+.loading-screen {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: calc(100vh - 56px);
+}
+
+.tab-content-panel { animation: fadeIn 0.3s ease; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* ── Heatmap ─────────────────────────────────────────────────────────────── */
+.heatmap-wrapper { overflow-x: auto; }
+
+.heatmap-table {
+    border-collapse: collapse;
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.heatmap-table th, .heatmap-table td {
+    width: 42px;
+    height: 42px;
+    text-align: center;
+    vertical-align: middle;
+    border: 1px solid #dee2e6;
+    cursor: default;
+}
+
+.heatmap-table th {
+    background: #343a40;
+    color: #fff;
+    font-weight: 600;
+    font-size: 9px;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.heatmap-table .row-header {
+    background: #343a40;
+    color: #fff;
+    font-weight: 600;
+    font-size: 9px;
+    position: sticky;
+    left: 0;
+    z-index: 2;
+}
+
+.heatmap-table td:hover { outline: 2px solid #0d6efd; z-index: 3; }
+
+/* ── Cards de estadísticas ────────────────────────────────────────────────── */
+.card { border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+
+/* ── Tablas ─────────────────────────────────────────────────────────────────  */
+.table th { background: #e9ecef; font-size: 12px; }
+.table td { font-size: 12px; }
+
+/* ── Badges de riesgo ──────────────────────────────────────────────────────── */
+.badge-conservador { background: #198754; color: white; padding: 3px 8px; border-radius: 10px; font-size: 11px; }
+.badge-moderado    { background: #fd7e14; color: white; padding: 3px 8px; border-radius: 10px; font-size: 11px; }
+.badge-agresivo    { background: #dc3545; color: white; padding: 3px 8px; border-radius: 10px; font-size: 11px; }
+
+/* ── Exportación PDF ─────────────────────────────────────────────────────── */
+@media print {
+    .no-print { display: none !important; }
+    .tab-content-panel { display: block !important; page-break-before: always; }
+    body { background: white; }
+    .loading-screen { display: none; }
+    #app { display: block !important; }
+}

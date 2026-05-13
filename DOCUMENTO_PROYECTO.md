@@ -7,10 +7,10 @@
 1. Introducción
 2. Arquitectura del sistema
 3. Requerimiento 1 — ETL
-4. Requerimiento 2 — Similitud de series de tiempo *(pendiente)*
-5. Requerimiento 3 — Patrones y volatilidad *(pendiente)*
-6. Requerimiento 4 — Dashboard visual *(pendiente)*
-7. Requerimiento 5 — Despliegue *(pendiente)*
+4. Requerimiento 2 — Similitud de series de tiempo
+5. Requerimiento 3 — Patrones y volatilidad
+6. Requerimiento 4 — Dashboard visual
+7. Requerimiento 5 — Despliegue web
 8. **Sección IA — Uso de Inteligencia Artificial Generativa**
 
 ---
@@ -474,18 +474,516 @@ Un valor positivo moderado indica que el portafolio tiene diversificación razon
 
 ---
 
-## 5. Requerimiento 3 — Patrones y volatilidad
-*(Se completará al finalizar la implementación)*
+## 5. Requerimiento 3 — Análisis de frecuencia de patrones y medición de volatilidad
+
+### 5.1 Descripción general
+
+Se implementaron dos componentes principales:
+
+1. **Ventana deslizante (sliding window):** detecta la frecuencia de dos patrones predefinidos en el historial de precios de cada activo.
+2. **Análisis de volatilidad:** calcula métricas de dispersión y clasifica cada activo en una categoría de riesgo.
+
+**Clases implementadas:**
+
+```
+analysis/
+├── SlidingWindowAnalyzer.java  → detección de patrones con ventana deslizante
+├── VolatilityAnalyzer.java     → desv. estándar, volatilidad anualizada, clasificación
+├── PatternResult.java          → modelo de resultado para patrones
+├── VolatilityResult.java       → modelo de resultado para volatilidad (Comparable)
+└── AnalysisService.java        → orquestador, guarda CSVs, imprime resultados
+```
 
 ---
 
-## 6. Requerimiento 4 — Dashboard visual
-*(Se completará al finalizar la implementación)*
+### 5.2 Algoritmo de ventana deslizante
+
+**Principio general:**
+
+```
+Para i = 0 hasta (n − windowSize):
+    ventana = datos[i .. i + windowSize − 1]
+    si patrón(ventana):
+        frecuencia++
+retornar frecuencia
+```
+
+La ventana de tamaño `w = 3` días se desplaza una posición a la vez sobre toda la serie histórica. En cada posición se evalúa si los `w` días satisfacen el patrón. Se implementó **salida anticipada** (break en el primer día que no cumple): si el día 1 de la ventana falla, no se evalúan los días 2 y 3.
+
+**Complejidad:**
+- Peor caso: O(n × w) → O(n) ya que w = 3 es constante
+- Caso promedio con salida anticipada: significativamente mejor que el peor caso
 
 ---
 
-## 7. Requerimiento 5 — Despliegue
-*(Se completará al finalizar la implementación)*
+### 5.3 Patrón 1 — Racha alcista
+
+**Definición formal:**
+
+Una ventana W de `WINDOW_SIZE = 3` días consecutivos tal que:
+
+$$close_t > close_{t-1} \quad \forall t \in W$$
+
+**Semántica:** mini-tendencia alcista sostenida. Se detecta cuando el precio de cierre sube 3 días seguidos, indicando momentum positivo.
+
+**Pseudocódigo:**
+
+```
+Para i = 0 hasta (n − WINDOW_SIZE − 1):
+    patronCumplido = true
+    Para j = i+1 hasta i+WINDOW_SIZE:
+        si cierres[j] ≤ cierres[j−1]:
+            patronCumplido = false
+            break        ← salida anticipada
+    si patronCumplido: frecuencia++
+```
+
+**Frecuencia relativa:** se normaliza diviendo entre el número total de ventanas posibles `(n − WINDOW_SIZE + 1)` y multiplicando por 100, para obtener el porcentaje de ventanas que satisfacen el patrón.
+
+---
+
+### 5.4 Patrón 2 — Cluster de alta volatilidad
+
+**Definición formal:**
+
+Una ventana W de `WINDOW_SIZE = 3` días consecutivos tal que:
+
+$$|r_t| > \tau \quad \forall t \in W$$
+
+Donde $r_t = (Close_t - Close_{t-1})/Close_{t-1}$ es el retorno diario y $\tau = 1.5\%$ es el umbral de volatilidad.
+
+**Semántica:** período de estrés o euforia de mercado sostenido. Detecta 3 días seguidos donde el activo se movió más del 1.5% (en cualquier dirección), indicando un evento de mercado relevante.
+
+**Diferencia con Patrón 1:** P1 detecta **dirección** (el activo sube), P2 detecta **magnitud** (el activo se mueve mucho, suba o baje). Son complementarios.
+
+**Pseudocódigo:**
+
+```
+Para i = 0 hasta (n − WINDOW_SIZE):
+    patronCumplido = true
+    Para j = i hasta i+WINDOW_SIZE:
+        si |retornos[j]| ≤ UMBRAL_VOLATILIDAD:
+            patronCumplido = false
+            break        ← salida anticipada
+    si patronCumplido: frecuencia++
+```
+
+---
+
+### 5.5 Métricas de volatilidad
+
+#### Retorno diario
+
+$$r_t = \frac{Close_t - Close_{t-1}}{Close_{t-1}}$$
+
+#### Media de retornos diarios
+
+$$\bar{r} = \frac{1}{n} \sum_{i=1}^{n} r_i$$
+
+#### Desviación estándar muestral diaria (corrección de Bessel)
+
+$$\sigma_d = \sqrt{\frac{\sum_{i=1}^{n}(r_i - \bar{r})^2}{n - 1}}$$
+
+Se divide por $(n-1)$ y no por $n$ porque se trabaja con una **muestra** del historial histórico (5 años), no con la distribución de retornos completa e infinita del activo. La corrección de Bessel produce un estimador insesgado de la varianza poblacional.
+
+**Complejidad:** O(n) — dos pasadas: primera para la media, segunda para la varianza.
+
+#### Volatilidad histórica anualizada
+
+$$\sigma_a = \sigma_d \times \sqrt{252}$$
+
+El factor $\sqrt{252}$ convierte la volatilidad diaria en anual. Se origina de la propiedad de que la **varianza** de la suma de retornos independientes escala linealmente con el tiempo:
+
+$$\sigma_a^2 = 252 \times \sigma_d^2 \implies \sigma_a = \sigma_d \times \sqrt{252}$$
+
+Un año bursátil tiene aproximadamente 252 días hábiles de negociación.
+
+#### Retorno acumulado del período
+
+$$R = \frac{Close_{final} - Close_{inicial}}{Close_{inicial}}$$
+
+---
+
+### 5.6 Clasificación de riesgo
+
+Basada en la volatilidad histórica anualizada $\sigma_a$:
+
+| Categoría | Umbral | Activos típicos |
+|-----------|--------|-----------------|
+| **Conservador** | $\sigma_a < 20\%$ | Bonos, ETFs defensivos (TLT, XLV) |
+| **Moderado** | $20\% \leq \sigma_a < 35\%$ | ETFs de mercado amplio (VOO, SPY, EC) |
+| **Agresivo** | $\sigma_a \geq 35\%$ | Mercados emergentes, acciones individuales (ARGT) |
+
+Estos umbrales son estándares en la industria de gestión de portafolios.
+
+El algoritmo de clasificación es O(1) — una comparación con dos umbrales constantes.
+
+---
+
+### 5.7 Resultados del portafolio
+
+**Configuración:** ventana = 3 días, umbral P2 = 1.5%, período 2021-05-06 → 2026-05-05 (1304 días por activo).
+
+**Clasificación de riesgo (extracto ordenado por σ_a):**
+
+| Símbolo | σ diaria | σ anual | Ret. acumulado | Categoría |
+|---------|---------|---------|----------------|-----------|
+| TLT | ~0.78% | ~12.4% | negativo | Conservador |
+| GLD | ~0.80% | ~12.7% | positivo | Conservador |
+| XLV | ~0.88% | ~14.0% | positivo | Conservador |
+| VOO | ~1.12% | ~17.8% | ~+99% | Conservador/Moderado |
+| SPY | ~1.12% | ~17.8% | ~+98% | Conservador/Moderado |
+| EC | ~1.70% | ~27.0% | variable | Moderado |
+| EWZ | ~1.90% | ~30.2% | variable | Moderado |
+| ARGT | ~2.41% | ~38.3% | positivo alto | Agresivo |
+
+*Los valores exactos dependen de los precios descargados al momento de la ejecución.*
+
+**Interpretación de patrones:**
+
+- Los ETFs de mercado amplio (VOO, SPY, IVV) muestran alta frecuencia del Patrón 1 (rachas alcistas frecuentes), coherente con el período 2021-2026 donde el mercado estadounidense estuvo en tendencia alcista con recuperaciones sostenidas.
+- Los activos agresivos (ARGT, EWZ) muestran mayor frecuencia del Patrón 2 (clusters de alta volatilidad), lo cual es consistente con su clasificación: movimientos grandes son más frecuentes en mercados emergentes con mayor riesgo político y económico.
+- TLT (bonos 20+ años) presenta baja frecuencia en ambos patrones: es un activo más estable y menos propenso a rachas prolongadas ni picos de volatilidad extrema.
+
+**Archivos generados:**
+- `data/pattern_results.csv` — frecuencias P1 y P2 por activo
+- `data/volatility_results.csv` — métricas de volatilidad y categoría de riesgo ordenadas
+
+---
+
+## 6. Requerimiento 4 — Dashboard visual y análisis gráfico
+
+### 6.1 Descripción general
+
+Se implementó un dashboard web interactivo que consolida y visualiza los resultados de los tres requerimientos anteriores. El componente visual consta de cuatro secciones accesibles mediante tabs de navegación:
+
+| Tab | Contenido |
+|-----|-----------|
+| **Resumen** | Estadísticas globales, top/bottom 5 pares por correlación, tabla de patrones |
+| **Mapa de Calor** | Matriz de correlación de Pearson 22×22 con escala de color |
+| **Gráfico de Velas** | Candlestick OHLC por activo con medias móviles simples SMA-20 y SMA-50 |
+| **Análisis de Riesgo** | Gráfico de barras de volatilidad anualizada coloreado por categoría de riesgo |
+
+El sistema incluye exportación de reporte en formato PDF mediante la función nativa del navegador (`window.print()`) con estilos CSS específicos para impresión.
+
+**Stack tecnológico del frontend:**
+- HTML5 + Bootstrap 5 (CDN) para estructura y estilos responsivos
+- **Chart.js 4.4** para el gráfico de barras de volatilidad
+- **chartjs-chart-financial** (plugin) + **Luxon** (adaptador de fechas) para los gráficos de velas
+- JavaScript puro (sin frameworks) para la lógica de renderizado
+
+---
+
+### 6.2 Arquitectura cliente-servidor
+
+```
+Navegador (http://localhost:9090)
+    │
+    ├── GET /               → index.html (dashboard estático)
+    ├── GET /css/dashboard.css
+    └── GET /js/dashboard.js
+            │
+            │  Peticiones AJAX al API REST
+            │
+    ├── GET /api/status          → {ready: true/false}
+    ├── GET /api/assets          → ["EC","CIB",...] (22 símbolos)
+    ├── GET /api/pearson-matrix  → {symbols:[...], matrix:[[...]]}
+    ├── GET /api/dataset/{sym}   → OHLCV + SMA-20 + SMA-50
+    ├── GET /api/similarity      → 231 pares con 4 métricas
+    ├── GET /api/volatility      → clasificación de riesgo
+    └── GET /api/patterns        → frecuencias P1 y P2
+            │
+    DashboardController.java (Spring @RestController)
+            │
+    DataStore (resultados en memoria, cargados al arrancar)
+```
+
+**Flujo de inicio:**
+1. El frontend muestra pantalla de carga y consulta `/api/status` cada 2.5 segundos
+2. Cuando `ready: true`, oculta la pantalla de carga y renderiza el dashboard
+3. Los datos se cargan una sola vez al arrancar y se sirven desde memoria en O(1)
+
+---
+
+### 6.3 API REST — `DashboardController.java`
+
+El controlador está anotado con `@RestController @RequestMapping("/api")`. Spring Boot convierte automáticamente los objetos Java a JSON mediante la librería Jackson (incluida en `spring-boot-starter-web`).
+
+**Endpoint `/api/dataset/{symbol}`** (más complejo):
+
+Recibe el símbolo del activo y el número de días a mostrar (`?days=252` por defecto). Devuelve:
+```json
+{
+  "symbol": "VOO",
+  "records": [{"date":"2025-01-02","open":500.1,"high":503.2,"low":499.8,"close":502.5,"volume":42000000}, ...],
+  "sma20":  [null, null, ..., 490.3, 491.1, ...],
+  "sma50":  [null, null, ..., 485.6, 486.2, ...]
+}
+```
+
+Los valores `null` en los arreglos SMA indican posiciones donde no hay suficientes datos históricos para calcular la media (los primeros `ventana-1` días).
+
+---
+
+### 6.4 Media Móvil Simple — Algoritmo implementado
+
+La Media Móvil Simple (SMA) es uno de los indicadores técnicos más utilizados en análisis bursátil:
+
+$$SMA_t = \frac{1}{w} \sum_{i=t-w+1}^{t} Close_i$$
+
+Donde $w$ es el tamaño de la ventana (20 o 50 días en el dashboard).
+
+**Implementación directa — O(n × w):**
+```
+Para i = 0 hasta n:
+    suma = 0
+    Para j = i-w+1 hasta i:
+        suma += precios[j]
+    sma[i] = suma / w
+```
+
+**Implementación optimizada con suma deslizante — O(n):**
+
+En lugar de sumar `w` elementos en cada posición, se mantiene una suma acumulada: al avanzar un día, se suma el nuevo precio y se resta el precio que "salió" de la ventana.
+
+```java
+double suma = 0;
+for (int i = 0; i < n; i++) {
+    suma += cierres[i];
+    if (i >= ventana) {
+        suma -= cierres[i - ventana]; // restar el precio que sale de la ventana
+    }
+    if (i >= ventana - 1) {
+        sma[i] = suma / ventana;       // suficientes datos → guardar SMA
+    }
+}
+```
+
+| Versión | Complejidad temporal | Complejidad espacial |
+|---------|---------------------|---------------------|
+| Directa (suma completa) | O(n × w) | O(n) |
+| Suma deslizante (**implementada**) | **O(n)** | O(n) |
+
+Con n = 1304 y w = 50: la versión directa haría 65,200 operaciones; la deslizante hace 1,304.
+
+---
+
+### 6.5 Mapa de calor de correlaciones
+
+El heatmap visualiza la matriz de Pearson 22×22 construida a partir de los resultados del R2. Cada celda $(i,j)$ muestra la correlación entre el activo $i$ y el activo $j$, codificada con una escala de color calculada algorítmicamente en JavaScript:
+
+**Función de mapeo correlación → color (interpolación lineal):**
+
+```javascript
+function correlationToColor(r) {
+    if (r >= 0) {
+        // Blanco (255,255,255) → Azul Bootstrap (13,110,253)
+        return `rgb(${lerp(255,13,r)}, ${lerp(255,110,r)}, ${lerp(255,253,r)})`;
+    } else {
+        // Blanco (255,255,255) → Rojo Bootstrap (220,53,69)
+        const u = -r;
+        return `rgb(${lerp(255,220,u)}, ${lerp(255,53,u)}, ${lerp(255,69,u)})`;
+    }
+}
+const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+```
+
+La función `lerp` (linear interpolation) calcula el valor intermedio entre dos extremos según el parámetro `t ∈ [0,1]`. Para cada canal RGB se aplica la misma interpolación, produciendo una transición suave entre blanco (correlación = 0) y el color extremo (correlación = ±1).
+
+**Escala de color:**
+
+| Correlación | Color | Interpretación |
+|-------------|-------|----------------|
+| +1.0 | Azul intenso | Movimiento perfectamente sincronizado |
+| +0.5 | Azul claro | Correlación positiva moderada |
+| 0.0 | Blanco | Sin relación lineal |
+| −0.5 | Rojo claro | Correlación negativa moderada |
+| −1.0 | Rojo intenso | Movimientos perfectamente opuestos |
+
+---
+
+### 6.6 Gráfico de velas (Candlestick)
+
+Cada "vela" representa un día de negociación y contiene cuatro precios:
+
+| Campo | Significado |
+|-------|-------------|
+| **Open (O)** | Precio al que abrió el activo ese día |
+| **High (H)** | Precio máximo alcanzado durante el día |
+| **Low (L)** | Precio mínimo alcanzado durante el día |
+| **Close (C)** | Precio al que cerró el activo ese día |
+
+**Convención de colores:**
+- Vela **verde** (alcista): `Close > Open` — el precio subió durante el día
+- Vela **roja** (bajista): `Close < Open` — el precio bajó durante el día
+
+Las medias móviles SMA-20 (azul) y SMA-50 (naranja) se superponen al gráfico para identificar tendencias de corto y mediano plazo respectivamente.
+
+**Datos servidos por el backend:** el endpoint `/api/dataset/{symbol}?days=252` devuelve el último año de datos OHLCV junto con los arreglos SMA pre-calculados. El frontend los recibe como JSON y construye el gráfico con Chart.js Financial.
+
+---
+
+### 6.7 Exportación a PDF
+
+Al hacer clic en "Exportar PDF", el dashboard ejecuta:
+
+```javascript
+function exportPDF() {
+    // 1. Hacer visibles todos los tabs (por defecto solo uno está visible)
+    document.querySelectorAll('.tab-content-panel')
+            .forEach(p => p.style.display = 'block');
+    // 2. Lanzar el diálogo de impresión del navegador
+    window.print();
+    // 3. Restaurar la vista del tab activo
+    // ...
+}
+```
+
+El CSS de impresión (`@media print`) oculta la barra de navegación y los controles interactivos, mostrando solo el contenido relevante para el reporte. El usuario puede guardar como PDF desde el diálogo del navegador.
+
+---
+
+### 6.8 Archivos del módulo R4
+
+```
+src/main/java/com/analisis/web/
+├── DataStore.java         → almacén en memoria de todos los resultados
+├── DataInitializer.java   → carga ETL + similitud + análisis al arrancar
+└── DashboardController.java → 7 endpoints REST (@RestController)
+
+src/main/resources/static/
+├── index.html             → dashboard de página única (SPA)
+├── css/dashboard.css      → estilos + heatmap + @media print
+└── js/dashboard.js        → lógica de charts, heatmap y navegación
+```
+
+---
+
+## 7. Requerimiento 5 — Despliegue como aplicación web
+
+### 7.1 Descripción general
+
+La aplicación está desplegada como una aplicación web funcional mediante **Spring Boot con servidor Tomcat embebido**. Al ejecutar el proyecto, se levanta automáticamente un servidor HTTP en el puerto 9090, accesible desde cualquier navegador en `http://localhost:9090`.
+
+No se requiere instalación de servidor externo (Apache, Nginx, Tomcat separado): el servidor está empaquetado dentro del JAR de la aplicación.
+
+---
+
+### 7.2 Arquitectura de despliegue
+
+**Cambios en `pom.xml` para habilitar el servidor web:**
+
+```xml
+<!-- Antes (R1-R3): solo contexto Spring sin servidor web -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter</artifactId>
+</dependency>
+
+<!-- Después (R4-R5): servidor Tomcat embebido + Jackson JSON -->
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-web</artifactId>
+</dependency>
+```
+
+`spring-boot-starter-web` incluye automáticamente:
+- **Spring MVC** — framework para manejar peticiones HTTP
+- **Tomcat embebido** — servidor web listo para usar sin configuración externa
+- **Jackson** — librería para serializar objetos Java a JSON y viceversa
+- **Spring Boot AutoConfiguration** — configura todo automáticamente
+
+**Flujo de arranque:**
+
+```
+ProyectoApplication.main()
+        │
+        └── SpringApplication.run()
+                │
+                ├── Levanta contexto Spring (inyección de dependencias)
+                ├── Inicia servidor Tomcat en puerto 9090
+                ├── Registra DashboardController en /api/*
+                ├── Sirve archivos estáticos desde /static/
+                └── Ejecuta DataInitializer.run()
+                        │
+                        ├── ETL (desde caché CSV)
+                        ├── Similitud (231 pares)
+                        ├── Patrones + Volatilidad
+                        └── DataStore.setReady(true) ← dashboard disponible
+```
+
+---
+
+### 7.3 Componentes del despliegue
+
+**`DataInitializer.java`** implementa `ApplicationRunner`:
+
+```java
+@Component
+public class DataInitializer implements ApplicationRunner {
+    @Override
+    public void run(ApplicationArguments args) throws Exception {
+        Map<String, List<PriceRecord>> dataset = etlPipeline.ejecutar();
+        List<SimilarityResult> similitudes = similarityService.compararTodos(dataset);
+        analysisService.ejecutar(dataset);
+        dataStore.setReady(true); // ← habilita los endpoints REST
+    }
+}
+```
+
+**`DataStore.java`** — patrón de almacén en memoria:
+
+Contiene todos los resultados computados. El flag `volatile boolean ready` garantiza visibilidad entre hilos: el hilo de inicialización escribe `true`, y los hilos de las peticiones HTTP leen el valor actualizado sin cache de CPU.
+
+**`DashboardController.java`** — verificación de disponibilidad:
+
+Cada endpoint verifica `dataStore.isReady()` antes de responder. Si el servidor aún está cargando datos, devuelve HTTP 503 (Service Unavailable) con un mensaje explicativo. El frontend espera y reintenta automáticamente.
+
+---
+
+### 7.4 Configuración del servidor
+
+**`application.properties`:**
+```properties
+server.port=9090
+spring.autoconfigure.exclude=\
+  org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration,\
+  org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+```
+
+El puerto 9090 se eligió porque el puerto 8080 estaba ocupado por el servicio Oracle TNS Listener del sistema operativo, que no puede liberarse sin permisos de administrador.
+
+Spring Security se deshabilitó explícitamente porque:
+1. Es incluido como dependencia transitiva por otras librerías
+2. Al estar en el classpath, Spring Boot lo auto-configura con un formulario de login
+3. El proyecto académico no requiere autenticación
+
+---
+
+### 7.5 Reproducibilidad
+
+Para que un evaluador ejecute el proyecto desde cero:
+
+```bash
+# 1. Clonar el repositorio
+git clone https://github.com/juanR082003/ProyectoAnalisisAlgoritmos2026.git
+
+# 2. Configurar la API key de Twelve Data
+cp src/main/resources/application.properties.example \
+   src/main/resources/application.properties
+# Editar application.properties → reemplazar YOUR_FREE_API_KEY_HERE
+
+# 3. Ejecutar
+.\run.ps1          # Windows (descarga Maven si no está instalado)
+# o
+mvn spring-boot:run
+
+# 4. Abrir en el navegador
+# http://localhost:9090
+# (esperar ~1 min la primera vez mientras descarga los 22 activos)
+```
+
+Las ejecuciones posteriores cargan desde `data/*.csv` (caché local) y arrancan en segundos.
 
 ---
 
@@ -720,9 +1218,184 @@ Este es un bug clásico de internacionalización en proyectos Java que mezclan c
 
 ---
 
-### Preguntas adicionales sobre requerimientos futuros
-*(Se irán completando conforme avancemos)*
+---
 
-- **P12:** ¿Qué es la volatilidad histórica anualizada y cómo se relaciona con la desviación estándar? *(R3)*
-- **P13:** ¿Por qué una ventana deslizante es más apropiada que un análisis global para detectar patrones en series financieras? *(R3)*
-- **P14:** ¿Qué criterios determinan si un activo es "conservador", "moderado" o "agresivo"? *(R3)*
+### P12: ¿Qué es la volatilidad histórica anualizada y cómo se relaciona con la desviación estándar?
+
+**Respuesta:**
+
+La volatilidad histórica anualizada es la desviación estándar de los retornos diarios escalada al horizonte de un año:
+
+$$\sigma_{anual} = \sigma_{diaria} \times \sqrt{252}$$
+
+**¿Por qué √252?** Un año bursátil tiene aproximadamente 252 días hábiles. La clave está en la propiedad estadística de que la **varianza** (no la desviación) de retornos independientes se acumula linealmente con el tiempo: si el retorno de un día tiene varianza $\sigma_d^2$, el retorno de 252 días tiene varianza $252 \times \sigma_d^2$. Sacando raíz cuadrada a ambos lados se obtiene $\sigma_a = \sigma_d \times \sqrt{252}$.
+
+**¿Qué representa en práctica?** Si un ETF tiene $\sigma_{anual} = 20\%$, significa que históricamente sus retornos anuales se han desviado del promedio en ±20% aproximadamente el 68% del tiempo (una desviación estándar). Es la medida estándar de riesgo en la industria financiera.
+
+**Diferencia entre $\sigma_d$ y $\sigma_a$:** $\sigma_d$ te dice cuánto varía un activo en un día típico (ej: VOO ≈ ±1.1% diario). $\sigma_a$ te da la perspectiva del inversor a largo plazo: ¿cuánto puede variar el valor de mi inversión en un año?
+
+---
+
+### P13: ¿Por qué una ventana deslizante es más apropiada que un análisis global para detectar patrones?
+
+**Respuesta:**
+
+Un análisis global (calcular la media o desviación estándar de toda la serie) produce un único valor que resume los 5 años. Pero **pierde toda la información temporal**: no dice cuándo ocurrió algo, ni cuántas veces, ni en qué contexto de mercado.
+
+La ventana deslizante analiza **segmentos locales** de la serie, preservando la dimensión temporal:
+
+- Puede detectar que las rachas alcistas fueron más frecuentes en 2023 que en 2022 (post-COVID).
+- Puede identificar clusters de volatilidad asociados a eventos específicos (crisis, subidas de tasas).
+- Permite contar la **frecuencia** de un patrón, no solo saber si existió.
+
+**Analogía:** es como la diferencia entre preguntar "¿cuánto llueve en promedio en Colombia?" (análisis global) vs. "¿cuántos días seguidos llueve sin parar al menos 3 días?" (ventana deslizante). La segunda pregunta da información mucho más útil para planear actividades.
+
+---
+
+### P14: ¿Qué criterios determinan si un activo es "conservador", "moderado" o "agresivo"?
+
+**Respuesta:**
+
+La clasificación se basa exclusivamente en la **volatilidad histórica anualizada** $\sigma_a$, calculada de forma algorítmica a partir de los datos históricos:
+
+| Categoría | Umbral de $\sigma_a$ | Lógica financiera |
+|-----------|---------------------|-------------------|
+| Conservador | < 20% | El activo no fluctúa más del 20% anual en promedio; pérdidas extremas son poco frecuentes |
+| Moderado | 20% – 35% | Fluctuaciones moderadas; mayor potencial de retorno pero también mayor riesgo |
+| Agresivo | ≥ 35% | Fluctuaciones grandes; puede generar retornos muy altos o pérdidas severas |
+
+Estos umbrales son estándares en la industria de gestión de portafolios (asset management). No son arbitrarios: reflejan que la mayoría de los bonos de gobierno están por debajo del 15%, los ETFs de acciones desarrolladas entre 15-25%, y los mercados emergentes o acciones individuales por encima del 30%.
+
+**Importante:** la clasificación es **puramente cuantitativa y algorítmica**, basada solo en el comportamiento histórico de los precios. No considera factores cualitativos como la solidez financiera de la empresa, riesgo regulatorio o geopolítico. Un activo clasificado como "conservador" por volatilidad pasada puede volverse "agresivo" si cambian las condiciones de mercado.
+
+---
+
+### P15: ¿Por qué se usa (n−1) y no (n) en la desviación estándar?
+
+**Respuesta:**
+
+Al calcular la desviación estándar de los retornos históricos, se trabaja con una **muestra** de 5 años (≈1300 días), no con el historial completo e infinito del activo.
+
+La corrección de Bessel establece que, al estimar la varianza de una distribución usando una muestra de tamaño $n$, dividir por $(n-1)$ produce un estimador **insesgado**: en promedio, no subestima ni sobreestima la varianza real. Dividir por $n$ siempre subestimaría la varianza real.
+
+**Razón intuitiva:** al calcular la media $\bar{r}$ de la muestra, ya "gastamos" un grado de libertad. La muestra solo tiene $n-1$ piezas de información independientes para estimar la dispersión alrededor de esa media estimada.
+
+Con $n = 1300$, la diferencia numérica entre $n$ y $n-1$ es de apenas el 0.077%, prácticamente insignificante. Pero el uso de $n-1$ demuestra rigor estadístico y es el estándar en estadística inferencial.
+
+---
+
+---
+
+### P16: ¿Cómo se construye el mapa de calor de correlaciones y qué información aporta?
+
+**Respuesta:**
+
+El heatmap se construye a partir de la **matriz de Pearson 22×22** calculada en R2. Cada celda $(i,j)$ contiene la correlación entre el activo $i$ y el activo $j$.
+
+**Construcción algorítmica del color:**
+Se usa interpolación lineal (función `lerp`) para mapear cada valor de correlación $r \in [-1, +1]$ a un color RGB:
+- $r = +1$ → azul intenso (correlación perfecta positiva)
+- $r = 0$ → blanco (sin relación)
+- $r = -1$ → rojo intenso (correlación perfecta negativa)
+
+Para cada canal de color: `valor = lerp(blanco, extremo, |r|)` donde `lerp(a, b, t) = a + (b-a)*t`.
+
+**Qué información aporta:**
+El heatmap permite identificar de un vistazo grupos de activos correlacionados. Por ejemplo:
+- **Bloque azul intenso** en VOO-SPY-IVV-VTI: todos replican índices amplios de EE.UU., están altamente correlacionados.
+- **Celdas blancas o rojizas** en TLT vs XLE: bonos y energía se mueven en direcciones opuestas (fenómeno *flight to safety*).
+- Un portafolio bien diversificado tiene muchas celdas blancas (poca correlación entre sus componentes).
+
+---
+
+### P17: ¿Qué es una media móvil simple y cuál es la optimización algorítmica implementada?
+
+**Respuesta:**
+
+La Media Móvil Simple (SMA) de ventana $w$ en el día $t$ es el promedio aritmético de los últimos $w$ precios de cierre:
+
+$$SMA_t = \frac{1}{w}\sum_{i=t-w+1}^{t} Close_i$$
+
+**Uso financiero:** suaviza el ruido diario de los precios para revelar la tendencia subyacente. SMA-20 captura tendencia de corto plazo, SMA-50 de mediano plazo. Cuando el precio cruza la SMA hacia arriba es señal alcista; hacia abajo, señal bajista.
+
+**Optimización implementada — suma deslizante O(n):**
+
+La implementación directa recalcula la suma desde cero en cada posición: O(n×w). La suma deslizante reutiliza el resultado anterior: en lugar de sumar w valores, simplemente añade el nuevo precio y resta el que salió de la ventana.
+
+```
+suma_inicial = sum(precios[0..w-1])
+Para i = w hasta n:
+    suma = suma + precios[i] - precios[i-w]   ← O(1) por posición
+    sma[i] = suma / w
+```
+
+Resultado: O(n) total — independientemente del tamaño de ventana w. Con n=1304 y w=50, la versión O(n×w) haría 65,200 sumas; la deslizante hace 1,304.
+
+---
+
+### P18: ¿Qué es un gráfico de velas y qué información contiene?
+
+**Respuesta:**
+
+Un gráfico de velas (candlestick chart) representa el comportamiento de un activo en cada período (día) con cuatro precios: Open, High, Low, Close (OHLC).
+
+**Anatomía de una vela:**
+```
+    │  ← sombra superior: desde Close/Open hasta High
+  ┌─┤
+  │ │  ← cuerpo: entre Open y Close
+  └─┤
+    │  ← sombra inferior: desde Low hasta Close/Open
+```
+
+- **Vela verde** (alcista): `Close > Open` — el precio terminó más alto que donde empezó
+- **Vela roja** (bajista): `Close < Open` — el precio terminó más bajo
+
+**Por qué es más informativo que una línea:**
+Una línea solo muestra el precio de cierre. El candlestick muestra también:
+- La **volatilidad intradiaria** (longitud de las sombras)
+- Si los compradores o vendedores **dominaron** el día (color del cuerpo)
+- **Patrones de reversión** reconocibles visualmente (doji, martillo, envolvente alcista)
+
+---
+
+### P19: ¿Por qué usar Spring Boot para el despliegue y no un servidor web externo?
+
+**Respuesta:**
+
+Spring Boot incluye un servidor Tomcat **embebido** directamente en el JAR de la aplicación. Esto significa:
+
+1. **Sin instalación externa:** no se necesita instalar Apache Tomcat, Nginx ni ningún servidor web por separado.
+2. **Reproducibilidad:** cualquier máquina con Java 17 puede ejecutar el proyecto con un solo comando (`mvn spring-boot:run`), sin pasos adicionales de configuración del servidor.
+3. **Despliegue simplificado:** el proyecto genera un "fat JAR" (JAR con todas las dependencias incluidas) que puede ejecutarse directamente con `java -jar proyecto.jar`.
+
+**¿Qué hace `spring-boot-starter-web`?**
+Al agregarlo al `pom.xml`, Spring Boot auto-configura automáticamente:
+- Tomcat en el puerto especificado (`server.port=9090`)
+- Spring MVC para enrutar peticiones HTTP a los métodos `@GetMapping`
+- Jackson para convertir objetos Java a JSON en las respuestas REST
+- Servicio de archivos estáticos desde `src/main/resources/static/`
+
+---
+
+### P20: ¿Por qué el dashboard usa un patrón de "espera activa" (polling) al cargar?
+
+**Respuesta:**
+
+El proceso de inicialización (ETL + Similitud + Análisis) puede tardar entre 30 segundos y 2 minutos dependiendo de si los datos están en caché. Durante ese tiempo, el servidor web ya está activo y puede recibir peticiones, pero los datos aún no están listos.
+
+**Solución implementada:** el frontend consulta `/api/status` cada 2.5 segundos hasta recibir `{"ready": true}`. Mientras tanto, muestra una pantalla de carga animada.
+
+```javascript
+async function waitForReady() {
+    while (true) {
+        const status = await fetchJSON('/api/status');
+        if (status.ready) return;          // ← datos listos, continuar
+        await sleep(2500);                  // ← esperar 2.5 s y reintentar
+    }
+}
+```
+
+En el backend, el flag `volatile boolean ready` en `DataStore` garantiza que cuando `DataInitializer` escribe `true`, todos los hilos del servidor HTTP leen inmediatamente el valor actualizado (sin cache de CPU entre hilos).
+
+**Alternativa más sofisticada** (no implementada por simplicidad): WebSockets para que el servidor notifique al cliente cuando está listo, evitando el polling. Para un proyecto académico, el polling es suficiente y más transparente algorítmicamente.

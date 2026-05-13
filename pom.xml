@@ -22,10 +22,10 @@
     </properties>
 
     <dependencies>
-        <!-- Spring Boot sin servidor web por ahora (se agregará en R5) -->
+        <!-- R5: servidor web embebido (Tomcat) + Jackson para JSON -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter</artifactId>
+            <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
     </dependencies>
 

@@ -26,3 +26,7 @@ Thumbs.db
 
 # ── Claude Code ────────────────────────────────────────────────────────────────
 .claude/
+
+# ── Archivos auxiliares (guías de estudio, docs generados, scripts de utilidad) ──
+# Estos archivos no forman parte del código del proyecto sino de materiales de apoyo
+extras/
