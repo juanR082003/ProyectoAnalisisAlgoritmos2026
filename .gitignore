@@ -12,13 +12,9 @@ target/
 .project
 .settings/
 
-# ── Spring Boot / Configuración sensible ───────────────────────────────────────
-# NUNCA subir el archivo con API keys reales
-src/main/resources/application.properties
-
 # ── Datos generados (archivos CSV del ETL) ─────────────────────────────────────
-# Son reproducibles ejecutando el proyecto; no pertenecen al control de versiones
-data/
+# Se incluyen en el repo para que Render arranque sin necesidad de re-descargar
+# data/   ← línea comentada intencionalmente para el despliegue en Render
 
 # ── Sistema operativo ──────────────────────────────────────────────────────────
 .DS_Store

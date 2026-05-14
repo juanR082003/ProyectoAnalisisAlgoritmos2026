@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard Bursátil — Análisis de Algoritmos 2026-1</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
-    <link rel="stylesheet" href="/css/dashboard.css">
+    <link rel="stylesheet" href="/css/dashboard.css?v=3">
 </head>
 <body>
 
@@ -46,6 +46,12 @@
         <li class="nav-item">
             <a class="nav-link" href="#" onclick="showTab('riesgo')">⚠️ Riesgo</a>
         </li>
+        <li class="nav-item">
+            <a class="nav-link" href="#" onclick="showTab('patrones')">📋 Patrones</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link" href="#" onclick="showTab('similitud')">🔍 Comparar Activos</a>
+        </li>
     </ul>
 
     <!-- ── TAB: Resumen ─────────────────────────────────────────────────────── -->
@@ -72,11 +78,6 @@
             </div>
         </div>
 
-        <div class="card p-3 mt-3">
-            <h6 class="fw-bold">📋 Frecuencia de patrones (ventana = 3 días)</h6>
-            <p class="text-muted small mb-2">P1: racha alcista ≥ 3 días consecutivos &nbsp;|&nbsp; P2: cluster volátil ≥ 3 días con |retorno| &gt; 1.5%</p>
-            <table class="table table-sm table-bordered" id="tabla-patrones"></table>
-        </div>
     </div>
 
     <!-- ── TAB: Mapa de Calor ───────────────────────────────────────────────── -->
@@ -116,6 +117,192 @@
             </div>
         </div>
     </div>
+
+    <!-- ── TAB: Patrones ──────────────────────────────────────────────────── -->
+    <div id="tab-patrones" class="tab-content-panel" style="display:none">
+
+        <!-- Controles -->
+        <div class="card p-3 mb-3">
+            <div class="row align-items-end g-3">
+                <div class="col-md-3">
+                    <label class="fw-bold mb-1">Tamaño de ventana (días)</label>
+                    <select id="select-ventana" class="form-select" onchange="loadPatrones()">
+                        <option value="2">2 días</option>
+                        <option value="3" selected>3 días (defecto)</option>
+                        <option value="4">4 días</option>
+                        <option value="5">5 días</option>
+                        <option value="7">7 días</option>
+                        <option value="10">10 días</option>
+                        <option value="14">14 días</option>
+                        <option value="20">20 días</option>
+                    </select>
+                </div>
+                <div class="col-md-9">
+                    <p class="text-muted small mb-0" id="patrones-desc">
+                        <strong>P1 — Racha alcista:</strong> ventana de N días consecutivos con close[t] &gt; close[t-1] en todos.<br>
+                        <strong>P2 — Cluster volátil:</strong> ventana de N días consecutivos con |retorno diario| &gt; 1.5% en todos.
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Gráfico de barras agrupadas -->
+        <div class="card p-3 mb-3">
+            <h6 class="fw-bold" id="patrones-titulo">Frecuencia de patrones</h6>
+            <div style="height:400px"><canvas id="chart-patrones"></canvas></div>
+        </div>
+
+        <!-- Tabla detallada -->
+        <div class="card p-3">
+            <h6 class="fw-bold">Detalle por activo</h6>
+            <table class="table table-sm table-striped table-bordered" id="tabla-patrones-tab"></table>
+        </div>
+    </div>
+
+    <!-- ── TAB: Comparar Activos (Similitud) ───────────────────────────────── -->
+    <div id="tab-similitud" class="tab-content-panel" style="display:none">
+
+        <!-- Controles de selección -->
+        <div class="card p-3 mb-3">
+            <div class="row align-items-end g-3">
+                <div class="col-md-3">
+                    <label class="fw-bold mb-1">Activo A</label>
+                    <select id="sim-symbol-a" class="form-select"></select>
+                </div>
+                <div class="col-md-3">
+                    <label class="fw-bold mb-1">Activo B</label>
+                    <select id="sim-symbol-b" class="form-select"></select>
+                </div>
+                <div class="col-md-3">
+                    <label class="fw-bold mb-1">Vista del gráfico</label>
+                    <select id="sim-vista" class="form-select">
+                        <option value="norm">Precios normalizados (Z-score)</option>
+                        <option value="ret">Retornos diarios (%)</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <button class="btn btn-primary w-100 fw-bold" onclick="compararActivos()">
+                        🔍 Comparar
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Área principal: gráfico + resultados -->
+        <div id="sim-contenido" style="display:none">
+            <div class="row">
+                <!-- Gráfico de series -->
+                <div class="col-md-8">
+                    <div class="card p-3">
+                        <h6 class="fw-bold" id="sim-titulo-chart">Series temporales comparadas</h6>
+                        <p class="text-muted small" id="sim-subtitulo-chart"></p>
+                        <div style="height:380px"><canvas id="chart-similitud"></canvas></div>
+                    </div>
+                </div>
+                <!-- Resultados de los 4 algoritmos -->
+                <div class="col-md-4">
+                    <div id="sim-resultados"></div>
+                </div>
+            </div>
+
+            <!-- Explicaciones matemáticas desplegables -->
+            <div class="card p-3 mt-3">
+                <h6 class="fw-bold mb-3">📐 Descripción matemática y algorítmica de los 4 métodos</h6>
+                <div class="accordion" id="acordeonAlgoritmos">
+
+                    <div class="accordion-item">
+                        <h2 class="accordion-header">
+                            <button class="accordion-button collapsed" data-bs-toggle="collapse" data-bs-target="#exp-euclid">
+                                1. Distancia Euclidiana
+                            </button>
+                        </h2>
+                        <div id="exp-euclid" class="accordion-collapse collapse" data-bs-parent="#acordeonAlgoritmos">
+                            <div class="accordion-body small">
+                                <strong>Fórmula:</strong> <code>d(X,Y) = √[ Σ(z_xi - z_yi)² ]</code><br>
+                                Donde z_xi es el precio normalizado con Z-score: <code>z = (x - media) / σ</code><br><br>
+                                <strong>Descripción algorítmica:</strong><br>
+                                1. Normalizar los precios de cierre de ambas series con Z-score (media=0, σ=1).<br>
+                                2. Para cada día i, calcular la diferencia al cuadrado: (z_xi - z_yi)².<br>
+                                3. Sumar todas las diferencias y sacar la raíz cuadrada.<br>
+                                4. Convertir a similitud: s = 1/(1+d) → rango (0, 1].<br><br>
+                                <strong>Por qué Z-score primero:</strong> sin normalización, EC (~$10) y SPY (~$590) siempre parecerían muy distintos aunque sus curvas tengan la misma forma.<br><br>
+                                <strong>Complejidad:</strong> <span class="badge bg-success">O(n)</span> — 3 pasadas por la serie: media, desviación, distancia.<br><br>
+                                <strong>Limitación:</strong> compara posición i con posición i. Si dos series tienen el mismo patrón pero con 2 días de desfase, la Euclidiana las verá como distintas.
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="accordion-item">
+                        <h2 class="accordion-header">
+                            <button class="accordion-button collapsed" data-bs-toggle="collapse" data-bs-target="#exp-pearson">
+                                2. Correlación de Pearson
+                            </button>
+                        </h2>
+                        <div id="exp-pearson" class="accordion-collapse collapse" data-bs-parent="#acordeonAlgoritmos">
+                            <div class="accordion-body small">
+                                <strong>Fórmula:</strong><br>
+                                <code>r = Σ[(ri_X - r̄_X)(ri_Y - r̄_Y)] / [ √Σ(ri_X - r̄_X)² · √Σ(ri_Y - r̄_Y)² ]</code><br>
+                                Donde r_i son los retornos diarios: <code>r_t = (Close_t - Close_{t-1}) / Close_{t-1}</code><br><br>
+                                <strong>Descripción algorítmica:</strong><br>
+                                1. Calcular las medias de los retornos de X e Y.<br>
+                                2. En una sola pasada: acumular covarianza (Σ dx·dy) y varianzas (Σ dx², Σ dy²).<br>
+                                3. Dividir la covarianza entre el producto de las desviaciones estándar.<br><br>
+                                <strong>Por qué sobre retornos y no precios:</strong> los precios tienen tendencia (no estacionarios). Los retornos son (aproximadamente) estacionarios y comparables entre activos.<br><br>
+                                <strong>Rango:</strong> [-1, 1] · +1 = movimiento sincronizado · 0 = independientes · -1 = inversos.<br><br>
+                                <strong>Complejidad:</strong> <span class="badge bg-success">O(n)</span> — 2 pasadas: medias y luego covarianza/varianzas.
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="accordion-item">
+                        <h2 class="accordion-header">
+                            <button class="accordion-button collapsed" data-bs-toggle="collapse" data-bs-target="#exp-dtw">
+                                3. Dynamic Time Warping (DTW)
+                            </button>
+                        </h2>
+                        <div id="exp-dtw" class="accordion-collapse collapse" data-bs-parent="#acordeonAlgoritmos">
+                            <div class="accordion-body small">
+                                <strong>Fórmula (recurrencia):</strong><br>
+                                <code>DTW[i][j] = |ri - rj| + min(DTW[i-1][j], DTW[i][j-1], DTW[i-1][j-1])</code><br><br>
+                                <strong>Descripción algorítmica:</strong><br>
+                                1. Construir una matriz n×m de costos acumulados.<br>
+                                2. DTW[i][j] = costo local |ri-rj| + mínimo de los 3 predecesores.<br>
+                                3. Restricción: banda de Sakoe-Chiba |i-j| ≤ w (w = 10% de n).<br>
+                                4. La distancia final es DTW[n-1][n-1] / n (normalizada por longitud).<br><br>
+                                <strong>Diferencia con Euclidiana:</strong> DTW permite alineamiento no 1-a-1. Si X reacciona 2 días después que Y al mismo evento, DTW detecta la similitud; la Euclidiana no.<br><br>
+                                <strong>Complejidad:</strong> <span class="badge bg-warning text-dark">O(n·w)</span> con banda · <span class="badge bg-danger">O(n²)</span> sin banda.<br>
+                                Con n=1260 y w=126: ~159K ops por par vs 1.6M sin banda.
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="accordion-item">
+                        <h2 class="accordion-header">
+                            <button class="accordion-button collapsed" data-bs-toggle="collapse" data-bs-target="#exp-coseno">
+                                4. Similitud por Coseno
+                            </button>
+                        </h2>
+                        <div id="exp-coseno" class="accordion-collapse collapse" data-bs-parent="#acordeonAlgoritmos">
+                            <div class="accordion-body small">
+                                <strong>Fórmula:</strong><br>
+                                <code>cos(θ) = (X · Y) / (‖X‖ · ‖Y‖) = Σ(xi·yi) / [ √Σxi² · √Σyi² ]</code><br><br>
+                                <strong>Descripción algorítmica:</strong><br>
+                                1. En una sola pasada calcular simultáneamente:<br>
+                                &nbsp;&nbsp;&nbsp;• Producto punto: Σ(ri_X · ri_Y)<br>
+                                &nbsp;&nbsp;&nbsp;• Norma X: √Σ(ri_X²)<br>
+                                &nbsp;&nbsp;&nbsp;• Norma Y: √Σ(ri_Y²)<br>
+                                2. Dividir el producto punto entre el producto de las normas.<br><br>
+                                <strong>Interpretación geométrica:</strong> los retornos de N días forman un vector en ℝᴺ. El coseno mide el ángulo entre los dos vectores: 0° = paralelos (cos=1), 90° = perpendiculares (cos=0), 180° = opuestos (cos=-1).<br><br>
+                                <strong>vs Pearson:</strong> Pearson resta la media antes (covarianza); coseno usa valores crudos. Con retornos financieros (media ≈ 0), ambos dan resultados muy similares.<br><br>
+                                <strong>Complejidad:</strong> <span class="badge bg-success">O(n)</span> — <strong>una sola pasada</strong> (más eficiente que Pearson que necesita 2).
+                            </div>
+                        </div>
+                    </div>
+
+                </div><!-- /accordion -->
+            </div><!-- /card explicaciones -->
+        </div><!-- /sim-contenido -->
+    </div><!-- /tab-similitud -->
 
     <!-- ── TAB: Análisis de Riesgo ─────────────────────────────────────────── -->
     <div id="tab-riesgo" class="tab-content-panel" style="display:none">
@@ -193,6 +380,8 @@
 <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-financial@0.1.1/dist/chartjs-chart-financial.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/luxon@3.4.4/build/global/luxon.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1/dist/chartjs-adapter-luxon.umd.min.js"></script>
-<script src="/js/dashboard.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.6.0/jspdf.plugin.autotable.min.js"></script>
+<script src="/js/dashboard.js?v=8"></script>
 </body>
 </html>

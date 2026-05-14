@@ -42,50 +42,55 @@ public class SlidingWindowAnalyzer {
     public static final double UMBRAL_VOLATILIDAD = 0.015;  // 1.5% de retorno diario
 
     /**
-     * Analiza los dos patrones para un activo.
-     *
-     * @param simbolo identificador del activo
-     * @param datos   lista de registros de precio ordenados por fecha
-     * @return PatternResult con las frecuencias de ambos patrones
+     * Analiza los dos patrones usando la ventana por defecto (WINDOW_SIZE = 3).
      */
     public PatternResult analizar(String simbolo, List<PriceRecord> datos) {
-        if (datos.size() < WINDOW_SIZE + 1) {
-            return new PatternResult(simbolo, datos.size(), WINDOW_SIZE,
+        return analizar(simbolo, datos, WINDOW_SIZE);
+    }
+
+    /**
+     * Analiza los dos patrones para un activo con una ventana de tamaño configurable.
+     *
+     * @param simbolo   identificador del activo
+     * @param datos     lista de registros de precio ordenados por fecha
+     * @param ventana   número de días consecutivos que debe durar el patrón
+     * @return PatternResult con las frecuencias de ambos patrones
+     */
+    public PatternResult analizar(String simbolo, List<PriceRecord> datos, int ventana) {
+        if (datos.size() < ventana + 1) {
+            return new PatternResult(simbolo, datos.size(), ventana,
                 0, 0, UMBRAL_VOLATILIDAD);
         }
 
         double[] cierres  = extraerCierres(datos);
         double[] retornos = calcularRetornos(cierres);
 
-        int p1 = contarPatron1(cierres);
-        int p2 = contarPatron2(retornos);
+        int p1 = contarPatron1(cierres,  ventana);
+        int p2 = contarPatron2(retornos, ventana);
 
-        return new PatternResult(simbolo, datos.size(), WINDOW_SIZE,
+        return new PatternResult(simbolo, datos.size(), ventana,
             p1, p2, UMBRAL_VOLATILIDAD);
     }
 
     // ── Patrón 1 ──────────────────────────────────────────────────────────────
 
     /**
-     * Cuenta ventanas de WINDOW_SIZE días donde TODOS los días son alcistas
+     * Cuenta ventanas de `ventana` días donde TODOS los días son alcistas
      * (close[t] > close[t-1]).
      *
-     * Recorre (n - WINDOW_SIZE) ventanas, cada una de tamaño WINDOW_SIZE.
-     * Complejidad: O(n × WINDOW_SIZE) peor caso · O(n) caso promedio con salida anticipada.
+     * Complejidad: O(n × ventana) peor caso · O(n) promedio con salida anticipada.
      */
-    private int contarPatron1(double[] cierres) {
+    private int contarPatron1(double[] cierres, int ventana) {
         int frecuencia = 0;
         int n = cierres.length;
 
-        // Ventana [i, i+1, ..., i+WINDOW_SIZE-1] → WINDOW_SIZE precios → WINDOW_SIZE-1 retornos
-        // Para que sea "alcista", cada precio debe ser > al anterior
-        for (int i = 0; i <= n - WINDOW_SIZE - 1; i++) {
+        for (int i = 0; i <= n - ventana - 1; i++) {
             boolean patronCumplido = true;
 
-            for (int j = i + 1; j <= i + WINDOW_SIZE; j++) {
+            for (int j = i + 1; j <= i + ventana; j++) {
                 if (cierres[j] <= cierres[j - 1]) {
                     patronCumplido = false;
-                    break; // salida anticipada: la ventana ya no cumple
+                    break; // salida anticipada
                 }
             }
 
@@ -98,19 +103,19 @@ public class SlidingWindowAnalyzer {
     // ── Patrón 2 ──────────────────────────────────────────────────────────────
 
     /**
-     * Cuenta ventanas de WINDOW_SIZE días donde TODOS los retornos diarios
-     * superan en valor absoluto el UMBRAL_VOLATILIDAD.
+     * Cuenta ventanas de `ventana` días donde TODOS los retornos superan
+     * en valor absoluto el UMBRAL_VOLATILIDAD.
      *
-     * Complejidad: O(n × WINDOW_SIZE) peor caso · O(n) caso promedio con salida anticipada.
+     * Complejidad: O(n × ventana) peor caso · O(n) promedio con salida anticipada.
      */
-    private int contarPatron2(double[] retornos) {
+    private int contarPatron2(double[] retornos, int ventana) {
         int frecuencia = 0;
         int n = retornos.length;
 
-        for (int i = 0; i <= n - WINDOW_SIZE; i++) {
+        for (int i = 0; i <= n - ventana; i++) {
             boolean patronCumplido = true;
 
-            for (int j = i; j < i + WINDOW_SIZE; j++) {
+            for (int j = i; j < i + ventana; j++) {
                 if (Math.abs(retornos[j]) <= UMBRAL_VOLATILIDAD) {
                     patronCumplido = false;
                     break;

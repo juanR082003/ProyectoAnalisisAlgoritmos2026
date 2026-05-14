@@ -2,6 +2,7 @@ package com.analisis.web;
 
 import com.analisis.analysis.AnalysisService;
 import com.analisis.analysis.PatternResult;
+import com.analisis.analysis.SlidingWindowAnalyzer;
 import com.analisis.analysis.VolatilityResult;
 import com.analisis.etl.ETLPipeline;
 import com.analisis.model.PriceRecord;
@@ -9,6 +10,8 @@ import com.analisis.similarity.SimilarityResult;
 import com.analisis.similarity.SimilarityService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
 
 import java.util.*;
 
@@ -37,19 +40,22 @@ import java.util.*;
 @RequestMapping("/api")
 public class DashboardController {
 
-    private final DataStore         dataStore;
-    private final ETLPipeline       etlPipeline;
-    private final SimilarityService similarityService;
-    private final AnalysisService   analysisService;
+    private final DataStore              dataStore;
+    private final ETLPipeline            etlPipeline;
+    private final SimilarityService      similarityService;
+    private final AnalysisService        analysisService;
+    private final SlidingWindowAnalyzer  slidingWindowAnalyzer;
 
     public DashboardController(DataStore dataStore,
                                 ETLPipeline etlPipeline,
                                 SimilarityService similarityService,
-                                AnalysisService analysisService) {
-        this.dataStore         = dataStore;
-        this.etlPipeline       = etlPipeline;
-        this.similarityService = similarityService;
-        this.analysisService   = analysisService;
+                                AnalysisService analysisService,
+                                SlidingWindowAnalyzer slidingWindowAnalyzer) {
+        this.dataStore            = dataStore;
+        this.etlPipeline          = etlPipeline;
+        this.similarityService    = similarityService;
+        this.analysisService      = analysisService;
+        this.slidingWindowAnalyzer = slidingWindowAnalyzer;
     }
 
     // ── Endpoint: estado del servidor ─────────────────────────────────────────
@@ -142,6 +148,90 @@ public class DashboardController {
      * La diagonal siempre es 1.0 (correlación del activo consigo mismo).
      * La matriz es simétrica: correlación(A,B) = correlación(B,A).
      */
+    // ── Endpoint: comparación detallada de un par específico ─────────────────
+
+    /**
+     * Devuelve los resultados de los 4 algoritmos para un par de activos
+     * junto con sus series temporales normalizadas (para el gráfico del dashboard).
+     *
+     * @param symbolA primer activo
+     * @param symbolB segundo activo
+     */
+    @GetMapping("/similarity/{symbolA}/{symbolB}")
+    public ResponseEntity<?> similarityPair(@PathVariable String symbolA,
+                                             @PathVariable String symbolB) {
+        if (!dataStore.isReady()) return loading();
+
+        // Buscar el par en los resultados precalculados (cualquier orden A-B o B-A)
+        SimilarityResult result = dataStore.getSimilarityResults().stream()
+            .filter(r -> (r.getSimboloA().equals(symbolA) && r.getSimboloB().equals(symbolB))
+                      || (r.getSimboloA().equals(symbolB) && r.getSimboloB().equals(symbolA)))
+            .findFirst().orElse(null);
+
+        if (result == null) {
+            return ResponseEntity.status(404)
+                .body(Map.of("error", "Par no encontrado: " + symbolA + " vs " + symbolB));
+        }
+
+        // Obtener las listas de precios de ambos activos
+        List<PriceRecord> listA = dataStore.getDataset().get(symbolA);
+        List<PriceRecord> listB = dataStore.getDataset().get(symbolB);
+
+        if (listA == null || listB == null) {
+            return ResponseEntity.status(404)
+                .body(Map.of("error", "Activo no encontrado en el dataset"));
+        }
+
+        // Construir mapas fecha→precio para encontrar fechas comunes eficientemente
+        Map<LocalDate, Double> mapaA = new java.util.TreeMap<>();
+        Map<LocalDate, Double> mapaB = new java.util.TreeMap<>();
+        for (PriceRecord r : listA) mapaA.put(r.getFecha(), r.getClose());
+        for (PriceRecord r : listB) mapaB.put(r.getFecha(), r.getClose());
+
+        // Intersección de fechas: solo días donde AMBOS activos tienen datos
+        java.util.Set<LocalDate> fechasComunes = new java.util.TreeSet<>(mapaA.keySet());
+        fechasComunes.retainAll(mapaB.keySet());
+
+        // Construir arreglos alineados (solo últimas 252 fechas para el gráfico)
+        List<LocalDate> fechasList = new ArrayList<>(fechasComunes);
+        int desde = Math.max(0, fechasList.size() - 252);
+        List<String>  fechas   = new ArrayList<>();
+        List<Double>  preciosA = new ArrayList<>();
+        List<Double>  preciosB = new ArrayList<>();
+
+        for (int i = desde; i < fechasList.size(); i++) {
+            LocalDate f = fechasList.get(i);
+            fechas.add(f.toString());
+            preciosA.add(mapaA.get(f));
+            preciosB.add(mapaB.get(f));
+        }
+
+        // Normalizar con Z-score (para comparar "formas" independientemente del precio)
+        Double[] normA = zScoreSerie(preciosA);
+        Double[] normB = zScoreSerie(preciosB);
+
+        // Calcular retornos diarios del slice (para vista alternativa)
+        Double[] retA = retornosSerie(preciosA);
+        Double[] retB = retornosSerie(preciosB);
+
+        // Construir respuesta con métricas + series temporales
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("simboloA",            symbolA);
+        resp.put("simboloB",            symbolB);
+        resp.put("nObservaciones",      fechasComunes.size()); // total días alineados (todos los años)
+        resp.put("diasGrafico",         fechas.size());         // días en el gráfico (último año)
+        resp.put("similitudEuclidiana", round(result.getSimilitudEuclidiana()));
+        resp.put("pearson",             round(result.getPearson()));
+        resp.put("dtwDistancia",        round(result.getDistanciaDTW()));
+        resp.put("coseno",              round(result.getCoseno()));
+        resp.put("fechas",              fechas);
+        resp.put("normA",               Arrays.asList(normA));  // precios normalizados activo A
+        resp.put("normB",               Arrays.asList(normB));  // precios normalizados activo B
+        resp.put("retornosA",           Arrays.asList(retA));   // retornos diarios activo A (%)
+        resp.put("retornosB",           Arrays.asList(retB));   // retornos diarios activo B (%)
+        return ResponseEntity.ok(resp);
+    }
+
     @GetMapping("/pearson-matrix")
     public ResponseEntity<?> pearsonMatrix() {
         if (!dataStore.isReady()) return loading();
@@ -220,16 +310,41 @@ public class DashboardController {
 
     // ── Endpoint: frecuencia de patrones ─────────────────────────────────────
 
-    /** Devuelve las frecuencias de P1 (racha alcista) y P2 (cluster volátil) por activo. */
+    /**
+     * Devuelve las frecuencias de P1 y P2 por activo.
+     *
+     * Si se pasa ?ventana=N (N entre 2 y 20), recalcula los patrones en el momento
+     * con esa ventana. Sin parámetro usa los resultados precalculados (ventana=3).
+     */
     @GetMapping("/patterns")
-    public ResponseEntity<?> patterns() {
+    public ResponseEntity<?> patterns(
+            @RequestParam(defaultValue = "3") int ventana) {
         if (!dataStore.isReady()) return loading();
 
+        // Limitar ventana a rango razonable
+        ventana = Math.max(2, Math.min(20, ventana));
+
+        // Decidir qué fuente usar: caché precalculado o recálculo en el momento
+        List<PatternResult> resultados;
+        if (ventana == SlidingWindowAnalyzer.WINDOW_SIZE) {
+            // Ventana por defecto: usar caché del arranque (O(1))
+            resultados = dataStore.getPatternResults();
+        } else {
+            // Ventana distinta: recalcular sobre el dataset en memoria (O(22 × n))
+            resultados = new ArrayList<>();
+            for (Map.Entry<String, List<PriceRecord>> e : dataStore.getDataset().entrySet()) {
+                resultados.add(
+                    slidingWindowAnalyzer.analizar(e.getKey(), e.getValue(), ventana));
+            }
+        }
+
+        final int ventanaFinal = ventana;
         List<Map<String, Object>> lista = new ArrayList<>();
-        for (PatternResult r : dataStore.getPatternResults()) {
+        for (PatternResult r : resultados) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("simbolo",      r.getSimbol());
             m.put("nDias",        r.getNDias());
+            m.put("ventana",      ventanaFinal);
             m.put("frecuenciaP1", r.getFrecuenciaRachaAlcista());
             m.put("freqRelP1",    round(r.getFrecuenciaRelativaP1()));
             m.put("frecuenciaP2", r.getFrecuenciaClusterVolatil());
@@ -331,6 +446,48 @@ public class DashboardController {
             cierres[i] = records.get(i).getClose();
         }
         return cierres;
+    }
+
+    /**
+     * Normalización Z-score para una serie de precios.
+     * z_i = (x_i - media) / desviación_estándar
+     * Resultado: media ≈ 0, desv.std ≈ 1 → permite comparar formas independientemente del precio.
+     */
+    private Double[] zScoreSerie(List<Double> valores) {
+        double media = 0;
+        for (double v : valores) media += v;
+        media /= valores.size();
+
+        double varianza = 0;
+        for (double v : valores) varianza += (v - media) * (v - media);
+        double std = Math.sqrt(varianza / valores.size());
+
+        if (std == 0) {
+            Double[] ceros = new Double[valores.size()];
+            Arrays.fill(ceros, 0.0);
+            return ceros;
+        }
+
+        Double[] normalizado = new Double[valores.size()];
+        for (int i = 0; i < valores.size(); i++) {
+            normalizado[i] = round((valores.get(i) - media) / std);
+        }
+        return normalizado;
+    }
+
+    /**
+     * Calcula retornos diarios en porcentaje para una serie de precios.
+     * r_t = (precio_t - precio_{t-1}) / precio_{t-1} × 100
+     * El primer elemento es null (no hay día anterior).
+     */
+    private Double[] retornosSerie(List<Double> precios) {
+        Double[] retornos = new Double[precios.size()];
+        retornos[0] = null;
+        for (int i = 1; i < precios.size(); i++) {
+            double prev = precios.get(i - 1);
+            retornos[i] = (prev == 0) ? 0.0 : round((precios.get(i) - prev) / prev * 100);
+        }
+        return retornos;
     }
 
     /**
